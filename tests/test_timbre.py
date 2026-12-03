@@ -78,3 +78,83 @@ def test_chat_turn_with_mock():
     d = pipeline.chat(LLM, P, "engineering", "I'm confused, what do you mean by the review?")
     assert d["mood"]["state"] == "confused"
     assert d["result"]["status"] in {"passed", "repaired"}
+
+
+def test_added_thanks_and_praise_are_caught_with_the_sentence():
+    bad = MSG + " You know these accounts best. Thanks for jumping on it."
+    r = invariance.deterministic_check(MSG, bad)
+    assert not r.passed
+    kinds = {v.kind for v in r.violations}
+    assert {"thanks", "praise"} <= kinds
+    assert any('"Thanks for jumping on it."' in v.detail for v in r.violations)
+
+
+def test_added_promise_and_offer_are_caught():
+    for extra in (" We'll share the confirmed date soon.", " I'm happy to talk it through."):
+        assert not invariance.deterministic_check(MSG, MSG + extra).passed
+
+
+def test_tone_family_already_in_original_is_allowed():
+    orig = MSG + " Thanks, everyone."
+    assert invariance.deterministic_check(orig, MSG + " Thank you all.").passed
+
+
+def test_glad_to_report_is_not_an_offer():
+    orig = "No layoffs are planned."
+    assert invariance.deterministic_check(orig, "I'm glad to say that no layoffs are planned.").passed
+
+
+class FakeJudge:
+    name = "fake"
+
+    def __init__(self, raw: str):
+        self.raw = raw
+
+    def complete(self, system: str, user: str) -> str:
+        return self.raw
+
+
+def _judge(sentences, violations=()):
+    import json
+    return FakeJudge(json.dumps({"sentences": sentences, "violations": list(violations)}))
+
+
+def test_judge_accepts_verbatim_support_and_short_framing():
+    llm = _judge([
+        {"text": "Hi team,", "role": "framing", "support": ""},
+        {"text": "Atlas now ships December 9.", "role": "content",
+         "support": "The Atlas launch moves from November 18 to December 9."},
+    ])
+    assert invariance.judge_check(llm, MSG, "Hi team, Atlas now ships December 9.") == []
+
+
+def test_judge_flags_sentence_without_support_by_name():
+    llm = _judge([{"text": "Holding the date is the right call.", "role": "content", "support": ""}])
+    v = invariance.judge_check(llm, MSG, "Holding the date is the right call.")
+    assert len(v) == 1 and '"Holding the date is the right call."' in v[0].detail
+
+
+def test_judge_quote_not_in_original_fails():
+    llm = _judge([{"text": "Engineering found the defects.", "role": "content",
+                   "support": "Engineering found two blocking defects"}])
+    v = invariance.judge_check(llm, MSG, "Engineering found the defects.")
+    assert v and "is not in the original" in v[0].detail
+
+
+def test_long_or_numeric_framing_is_treated_as_content():
+    llm = _judge([{"text": "Heads up, the launch moves to December 9 for everyone here.", "role": "framing",
+                   "support": ""}])
+    assert invariance.judge_check(llm, MSG, "x")
+
+
+def test_unreadable_judge_output_fails():
+    assert invariance.judge_check(FakeJudge("no json here"), MSG, MSG)
+
+
+def test_renderer_prompt_bans_added_praise_and_keeps_tone_on_retry():
+    from timbre.renderer import build_system
+    s = build_system(P, P.team("sales"), feedback="- 'Thanks' was added")
+    assert "Never thank, praise, reassure" in s
+    assert "Do not address or name the audience" in s
+    assert "Keep the same tone and dial settings" in s
+    assert "- encouragement: 5/5" in s  # dial line format the mock parses

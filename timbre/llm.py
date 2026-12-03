@@ -24,7 +24,7 @@ class AnthropicLLM:
     def complete(self, system: str, user: str) -> str:
         msg = self.client.messages.create(
             model=self.model,
-            max_tokens=1024,
+            max_tokens=8000,  # covers default thinking plus the judge's per-sentence JSON
             system=system,
             messages=[{"role": "user", "content": user}],
         )
@@ -66,7 +66,7 @@ class MockLLM:
         if dials.get("warmth", 3) >= 4:
             out = "I want to make sure everyone hears this directly. " + out
         if dials.get("encouragement", 3) >= 5:
-            out = out + " Reach out to me with any questions."
+            out = "Here's the plan. " + out
         if dials.get("formality", 3) >= 4:
             out = "Hello team, " + out[0].lower() + out[1:] + " Regards."
         elif dials.get("formality", 3) <= 1:
