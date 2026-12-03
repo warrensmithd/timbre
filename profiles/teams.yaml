@@ -1,0 +1,48 @@
+# Team tone profiles. Each dial runs 1 (low) to 5 (high).
+# `range` sets how far an individual may move each dial from the team default.
+# Dials shape delivery only. Facts, dates, numbers, owners and decisions never change.
+
+dials:
+  warmth: "How much care and personal acknowledgement the message shows"
+  directness: "How plainly and early the main point and any bad news are stated"
+  formality: "How formal the vocabulary and structure are"
+  encouragement: "How much the message motivates and recognizes effort"
+  detail: "How much context, reasoning and specifics are included"
+
+range: 1
+
+teams:
+  engineering:
+    label: Engineering
+    warmth: 2
+    directness: 5
+    formality: 2
+    encouragement: 2
+    detail: 5
+  sales:
+    label: Sales
+    warmth: 4
+    directness: 4
+    formality: 2
+    encouragement: 5
+    detail: 2
+  marketing:
+    label: Marketing
+    warmth: 4
+    directness: 3
+    formality: 3
+    encouragement: 4
+    detail: 3
+  creative:
+    label: Creative
+    warmth: 5
+    directness: 3
+    formality: 1
+    encouragement: 4
+    detail: 3
+
+# Rules that apply regardless of dials.
+rules:
+  - "If the message contains bad news, state it plainly in the first two sentences."
+  - "Never add praise, apologies or promises the original does not contain."
+  - "Never use sarcasm, guilt, or anger."

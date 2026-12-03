@@ -1,0 +1,17 @@
+# Sample VP-to-team messages for the side-by-side demo. Fictional.
+- title: Launch slip
+  message: >-
+    The Atlas launch moves from November 18 to December 9. Two blocking defects were found in
+    payment reconciliation, and we will not ship with known billing errors. Engineering owns the
+    fixes, with a go or no-go review on Thursday at 2pm. Sales should tell the 14 pilot accounts by
+    Friday and offer each a 30-day credit. Marketing pauses the launch campaign until the new date is confirmed.
+- title: Budget cut
+  message: >-
+    Our Q1 budget is reduced by 12%, effective January 6. Travel is limited to customer meetings,
+    and each team must cut one planned contractor role. Team leads send their revised plans to me by
+    December 19. No layoffs are planned.
+- title: New review process
+  message: >-
+    Starting February 3, every customer-facing release needs sign-off from two reviewers instead of one.
+    Reviews must finish within 2 business days. The change follows 3 incidents last quarter that a
+    second reviewer would have caught. Questions go to the platform team channel.

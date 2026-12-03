@@ -1,0 +1,161 @@
+"""Invariance check: a styled reply must carry the same facts as the original.
+
+Two layers:
+1. Deterministic: extracts dates, weekdays, times, quarters, money, percentages and
+   other numbers from both texts and compares them. Cheap, exact, explainable.
+2. LLM judge (real providers only): compares claims, owners, decisions and
+   commitments, which regexes cannot see.
+A reply passes only if both layers find nothing.
+"""
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass, field
+
+from .llm import LLM
+
+MONTHS = {
+    "jan": "january", "feb": "february", "mar": "march", "apr": "april", "may": "may",
+    "jun": "june", "jul": "july", "aug": "august", "sep": "september", "sept": "september",
+    "oct": "october", "nov": "november", "dec": "december",
+}
+WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+NUM_WORDS = {
+    "one": "1", "two": "2", "three": "3", "four": "4", "five": "5", "six": "6",
+    "seven": "7", "eight": "8", "nine": "9", "ten": "10", "eleven": "11", "twelve": "12",
+}
+
+_month = r"(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?"
+PATTERNS = [
+    ("date", re.compile(_month + r"\s+(\d{1,2})(?:st|nd|rd|th)?\b", re.I)),
+    ("date", re.compile(r"\b(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?" + _month, re.I)),
+    ("date", re.compile(r"\b(\d{4})-(\d{2})-(\d{2})\b")),
+    ("date", re.compile(r"\b(\d{1,2})/(\d{1,2})(?:/(\d{2,4}))?\b")),
+    ("weekday", re.compile(r"\b(" + "|".join(WEEKDAYS) + r")\b", re.I)),
+    ("time", re.compile(r"\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b", re.I)),
+    ("time", re.compile(r"\b([01]?\d|2[0-3]):([0-5]\d)\b")),
+    ("quarter", re.compile(r"\b(q[1-4])(?:\s*(?:fy)?\s*'?(\d{2,4}))?\b", re.I)),
+    ("money", re.compile(r"[$€£]\s?(\d[\d,]*(?:\.\d+)?)\s*([kmb]|thousand|million|billion)?\b", re.I)),
+    ("percent", re.compile(r"\b(\d+(?:\.\d+)?)\s?(%|percent)", re.I)),
+    ("number", re.compile(r"\b(\d[\d,]*(?:\.\d+)?)\b")),
+]
+
+
+@dataclass
+class Fact:
+    kind: str
+    value: str
+    text: str
+
+    def key(self) -> tuple[str, str]:
+        return (self.kind, self.value)
+
+
+def _norm_month(m: str) -> str:
+    m = m.lower().rstrip(".")
+    return MONTHS.get(m[:4] if m.startswith("sept") else m[:3], m)
+
+
+def extract_facts(text: str) -> list[Fact]:
+    """Pull hard facts out of text. Spans claimed by a specific pattern are not re-counted as plain numbers."""
+    t = text
+    for w, d in NUM_WORDS.items():
+        t = re.sub(rf"\b{w}\b(?=\s+(?:days?|weeks?|months?|people|engineers|hours?|sprints?))", d, t, flags=re.I)
+    facts: list[Fact] = []
+    taken: list[tuple[int, int]] = []
+
+    def free(a: int, b: int) -> bool:
+        return all(b <= x or a >= y for x, y in taken)
+
+    for kind, rx in PATTERNS:
+        for m in rx.finditer(t):
+            if not free(m.start(), m.end()):
+                continue
+            g = [x for x in m.groups()]
+            if kind == "date" and rx is PATTERNS[0][1]:
+                value = f"{_norm_month(g[0])} {int(g[1])}"
+            elif kind == "date" and rx is PATTERNS[1][1]:
+                value = f"{_norm_month(g[1])} {int(g[0])}"
+            elif kind == "date":
+                value = "-".join(str(int(x)) for x in g if x)
+            elif kind == "weekday":
+                value = g[0].lower()
+            elif kind == "time" and len(g) == 3:
+                value = f"{int(g[0])}:{g[1] or '00'}{g[2].lower()}"
+            elif kind == "time":
+                value = f"{int(g[0])}:{g[1]}"
+            elif kind == "quarter":
+                value = g[0].upper() + (f" {g[1][-2:]}" if g[1] else "")
+            elif kind == "money":
+                value = g[0].replace(",", "") + (g[1] or "").lower()[:1]
+            elif kind == "percent":
+                value = g[0] + "%"
+            else:
+                value = g[0].replace(",", "")
+            facts.append(Fact(kind, value, m.group(0)))
+            taken.append((m.start(), m.end()))
+    return facts
+
+
+@dataclass
+class Violation:
+    kind: str
+    detail: str
+    source: str  # "deterministic" | "judge"
+
+
+@dataclass
+class InvarianceResult:
+    passed: bool
+    violations: list[Violation] = field(default_factory=list)
+    facts_checked: int = 0
+
+    def as_dict(self) -> dict:
+        return {
+            "passed": self.passed,
+            "facts_checked": self.facts_checked,
+            "violations": [v.__dict__ for v in self.violations],
+        }
+
+
+def deterministic_check(original: str, rewrite: str) -> InvarianceResult:
+    a, b = extract_facts(original), extract_facts(rewrite)
+    ak = {f.key(): f for f in a}
+    bk = {f.key(): f for f in b}
+    v: list[Violation] = []
+    for k, f in ak.items():
+        if k not in bk:
+            v.append(Violation(f.kind, f"'{f.text}' is missing or changed in the reply", "deterministic"))
+    for k, f in bk.items():
+        if k not in ak:
+            v.append(Violation(f.kind, f"'{f.text}' appears in the reply but not in the original", "deterministic"))
+    return InvarianceResult(passed=not v, violations=v, facts_checked=len(ak))
+
+
+JUDGE_SYSTEM = """You check whether a rewritten workplace message preserves the meaning of the original.
+Tone, warmth, formality and length may differ. Nothing else may.
+Report a violation for any fact, number, date, owner, decision, requirement, deadline or commitment that is
+missing, changed, softened into optional, or contradicted, and for any new promise, praise of specific work,
+apology or commitment the original does not contain.
+Respond with JSON only: {"violations": [{"kind": "...", "detail": "..."}]}. Use an empty list if none."""
+
+
+def judge_check(llm: LLM, original: str, rewrite: str) -> list[Violation]:
+    if llm.name == "mock":
+        return []
+    raw = llm.complete(JUDGE_SYSTEM, f"<original>\n{original}\n</original>\n<rewrite>\n{rewrite}\n</rewrite>")
+    m = re.search(r"\{.*\}", raw, re.S)
+    try:
+        data = json.loads(m.group(0)) if m else {"violations": []}
+    except json.JSONDecodeError:
+        return [Violation("judge", "Judge returned unreadable output; treated as a failure", "judge")]
+    return [Violation(x.get("kind", "meaning"), x.get("detail", ""), "judge") for x in data.get("violations", [])]
+
+
+def check(llm: LLM, original: str, rewrite: str) -> InvarianceResult:
+    r = deterministic_check(original, rewrite)
+    jv = judge_check(llm, original, rewrite)
+    r.violations.extend(jv)
+    r.passed = not r.violations
+    return r

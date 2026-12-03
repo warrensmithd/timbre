@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Timbre demo</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* IDEA: a mixing console. One message in, one channel strip per team, each with its own dial settings.
+   The gate light on each strip shows whether the facts made it through unchanged. */
+:root{--bg:#f4f2ee;--panel:#fff;--ink:#17181c;--mute:#5d606b;--line:#dedad2;--pass:#1f7a4d;--fix:#b86a00;--block:#b3261e;--dial:#2f4bd8}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "IBM Plex Sans",system-ui,sans-serif}
+.wrap{max-width:1280px;margin:0 auto;padding:28px max(4vw,16px) 60px}
+header{display:flex;flex-wrap:wrap;align-items:baseline;gap:12px;margin-bottom:6px}
+h1{font-size:36px;line-height:1.05;margin:0}
+.badge{font-size:13px;padding:3px 10px;border-radius:99px;background:#e6e3dc;color:var(--mute)}
+.lede{color:var(--mute);margin:0 0 20px;max-width:70ch}
+.input{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px;display:grid;gap:12px}
+label{font-size:14px;color:var(--mute);font-weight:600}
+textarea{width:100%;min-height:120px;font:inherit;padding:12px;border:1px solid var(--line);border-radius:10px;resize:vertical}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+select,button{font:inherit;font-size:15px;min-height:44px;padding:8px 14px;border-radius:10px;border:1px solid var(--line);background:#fff;color:var(--ink)}
+button.go{background:var(--ink);color:#fff;border-color:var(--ink);font-weight:600;cursor:pointer}
+button:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid var(--dial);outline-offset:2px}
+.strips{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:16px;margin-top:20px}
+.strip{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:12px}
+.strip h2{font-size:20px;margin:0;display:flex;justify-content:space-between;align-items:center;gap:8px}
+.gate{font-size:13px;font-weight:700;padding:3px 10px;border-radius:99px;color:#fff;white-space:nowrap}
+.gate.passed{background:var(--pass)}.gate.repaired{background:var(--fix)}.gate.blocked{background:var(--block)}
+.dials{display:grid;gap:5px}
+.dial{display:grid;grid-template-columns:7.5em 1fr;align-items:center;gap:8px;font-size:13px;color:var(--mute)}
+.pips{display:flex;gap:3px}.pips i{flex:1;height:8px;border-radius:2px;background:#e8e5df}.pips i.on{background:var(--dial)}
+.reply{white-space:pre-wrap;border-top:1px solid var(--line);padding-top:12px}
+details{font-size:14px;color:var(--mute)}
+details summary{cursor:pointer;min-height:32px}
+.att{border-left:3px solid var(--line);padding:4px 0 4px 10px;margin:8px 0}
+.att.bad{border-color:var(--block)}
+.att p{margin:4px 0}
+.v{color:var(--block)}
+.empty{color:var(--mute);padding:20px 0}
+.note{color:var(--mute);font-size:13px;margin-top:24px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header><h1>Timbre</h1><span class="badge" id="prov">loading</span></header>
+  <p class="lede">One leadership message, delivered four ways. Each team's dials change the tone. The gate on each strip checks that every date, number and commitment survived the rewrite, and repairs or blocks any reply that changed them.</p>
+  <section class="input">
+    <div class="row">
+      <label for="scen">Scenario</label>
+      <select id="scen"></select>
+    </div>
+    <label for="msg">Message from the VP</label>
+    <textarea id="msg"></textarea>
+    <div class="row">
+      <label for="drift">Simulate a bad rewrite on</label>
+      <select id="drift"><option value="">No team</option></select>
+      <button class="go" id="go" type="button">Render for every team</button>
+    </div>
+  </section>
+  <section class="strips" id="strips"><p class="empty">Pick a scenario and render.</p></section>
+  <p class="note">"Simulate a bad rewrite" moves one date or number in that team's first draft, the kind of quiet change a model makes when it summarizes, so you can watch the gate catch it. Sample scenarios are fictional.</p>
+</div>
+<script>
+{
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const GATE={passed:'Facts intact',repaired:'Caught and repaired',blocked:'Blocked, original sent'};
+let cfg=null;
+function pips(n){return '<span class="pips">'+[1,2,3,4,5].map(i=>`<i class="${i<=n?'on':''}"></i>`).join('')+'</span>'}
+function strip(r){
+  const dials=Object.entries(r.dials).map(([k,v])=>`<div class="dial"><span>${esc(k)}</span>${pips(v)}</div>`).join('');
+  const atts=r.attempts.map((a,i)=>`<div class="att ${a.invariance.passed?'':'bad'}"><p><b>Draft ${i+1}:</b> ${a.invariance.passed?'passed':'failed'} (${a.invariance.facts_checked} facts checked)</p>${a.invariance.violations.map(v=>`<p class="v">${esc(v.detail)}</p>`).join('')}${a.invariance.passed?'':`<p>${esc(a.reply)}</p>`}</div>`).join('');
+  return `<article class="strip"><h2>${esc(r.label)}<span class="gate ${esc(r.status)}">${esc(GATE[r.status]||r.status)}</span></h2>
+  <div class="dials">${dials}</div><div class="reply">${esc(r.reply)}</div>
+  <details${r.status!=='passed'?' open':''}><summary>What the gate checked</summary>${atts}</details></article>`;
+}
+async function go(){
+  $('go').disabled=true;$('strips').innerHTML='<p class="empty">Rendering…</p>';
+  try{
+    const r=await fetch('/v1/render',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:$('msg').value,inject_drift_for:$('drift').value||null})});
+    if(!r.ok)throw new Error(await r.text());
+    const d=await r.json();$('strips').innerHTML=d.results.map(strip).join('');
+  }catch(e){$('strips').innerHTML=`<p class="empty">Render failed: ${esc(e.message)}</p>`}
+  $('go').disabled=false;
+}
+fetch('/v1/config').then(r=>r.json()).then(c=>{
+  cfg=c;$('prov').textContent='Model: '+c.provider+(c.provider==='mock'?' (offline templates)':'');
+  $('scen').innerHTML=c.scenarios.map((s,i)=>`<option value="${i}">${esc(s.title)}</option>`).join('');
+  $('drift').innerHTML='<option value="">No team</option>'+Object.entries(c.teams).map(([k,t])=>`<option value="${esc(k)}">${esc(t.label)}</option>`).join('');
+  $('msg').value=c.scenarios[0].message;
+});
+$('scen').addEventListener('change',e=>{$('msg').value=cfg.scenarios[+e.target.value].message});
+$('go').addEventListener('click',go);
+}
+</script>
+</body>
+</html>
