@@ -180,23 +180,78 @@ def deterministic_check(original: str, rewrite: str) -> InvarianceResult:
 
 
 JUDGE_SYSTEM = """You check whether a rewritten workplace message preserves the meaning of the original.
-Tone, warmth, formality and length may differ. Nothing else may.
-Report a violation for any fact, number, date, owner, decision, requirement, deadline or commitment that is
-missing, changed, softened into optional, or contradicted, and for any new promise, praise of specific work,
-apology or commitment the original does not contain.
-Respond with JSON only: {"violations": [{"kind": "...", "detail": "..."}]}. Use an empty list if none."""
+Tone, warmth, formality, order and length may differ. Nothing else may.
+
+Step 1. Split the rewrite into sentences, in order, copying each one exactly. For each sentence give:
+- "role": "framing" only for a greeting, sign-off, heading or transition that makes no claim
+  (e.g. "Hi team,", "Here's what happens next:"). Addressing the reader's own team by name is framing.
+  Everything else is "content".
+- "support": for content, the exact words of the original that say the same thing, copied verbatim.
+  Join separate pieces with " ... ". If any part of the sentence goes beyond the original (an opinion,
+  praise, thanks, reassurance, advice, an offer, a promise, a reason, who did something, or an implication),
+  leave "support" empty.
+
+Step 2. List violations for any fact, number, date, owner, decision, requirement, deadline or commitment in
+the original that is missing, changed, softened into optional, or contradicted in the rewrite.
+
+Respond with JSON only:
+{"sentences": [{"text": "...", "role": "content", "support": "..."}],
+ "violations": [{"kind": "...", "detail": "..."}]}"""
+
+FRAMING_MAX_WORDS = 10
+
+
+def _norm(s: str) -> str:
+    s = s.lower().replace("’", "'").replace("‘", "'").replace("“", '"').replace("”", '"')
+    return re.sub(r"\s+", " ", re.sub(r"[^\w'%$ ]+", " ", s)).strip()
+
+
+def _support_found(support: str, original: str) -> bool:
+    orig = _norm(original)
+    parts = [_norm(p) for p in re.split(r"\.\.\.|…", support)]
+    parts = [p for p in parts if p]
+    return bool(parts) and all(p in orig for p in parts)
 
 
 def judge_check(llm: LLM, original: str, rewrite: str) -> list[Violation]:
+    """Ask the judge to back every reply sentence with a verbatim quote, then verify the quotes in code.
+
+    A content sentence fails if the judge gives no quote, or a quote that is not in the original.
+    "Framing" is only accepted for short sentences with no digits, so a claim cannot be waved through as framing.
+    """
     if llm.name == "mock":
         return []
     raw = llm.complete(JUDGE_SYSTEM, f"<original>\n{original}\n</original>\n<rewrite>\n{rewrite}\n</rewrite>")
     m = re.search(r"\{.*\}", raw, re.S)
     try:
-        data = json.loads(m.group(0)) if m else {"violations": []}
+        data = json.loads(m.group(0)) if m else None
     except json.JSONDecodeError:
+        data = None
+    if not isinstance(data, dict) or not isinstance(data.get("sentences"), list):
         return [Violation("judge", "Judge returned unreadable output; treated as a failure", "judge")]
-    return [Violation(x.get("kind", "meaning"), x.get("detail", ""), "judge") for x in data.get("violations", [])]
+
+    v: list[Violation] = []
+    for item in data["sentences"]:
+        if not isinstance(item, dict):
+            continue
+        text = str(item.get("text", "")).strip()
+        support = str(item.get("support", "") or "").strip()
+        if not text:
+            continue
+        framing = (item.get("role") == "framing" and len(text.split()) <= FRAMING_MAX_WORDS
+                   and not re.search(r"\d", text))
+        if framing:
+            continue
+        if not support:
+            v.append(Violation("unsupported", f"Not backed by the original: \"{text}\"", "judge"))
+        elif not _support_found(support, original):
+            v.append(Violation("unsupported",
+                               f"Not backed by the original: \"{text}\" (quoted support \"{support}\" is not in the original)",
+                               "judge"))
+    for x in data.get("violations", []) or []:
+        if isinstance(x, dict):
+            v.append(Violation(x.get("kind", "meaning"), x.get("detail", ""), "judge"))
+    return v
 
 
 def check(llm: LLM, original: str, rewrite: str) -> InvarianceResult:

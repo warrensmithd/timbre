@@ -24,7 +24,7 @@ class AnthropicLLM:
     def complete(self, system: str, user: str) -> str:
         msg = self.client.messages.create(
             model=self.model,
-            max_tokens=1024,
+            max_tokens=8000,  # covers default thinking plus the judge's per-sentence JSON
             system=system,
             messages=[{"role": "user", "content": user}],
         )
