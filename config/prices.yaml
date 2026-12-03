@@ -1,0 +1,6 @@
+# Prices in US dollars per 1M tokens, used only to compute cost in benchmark summaries.
+# Fill in the rates for the model you run. Leave a value empty to skip cost for it.
+# Reasoning tokens are part of output tokens; if reasoning_per_1m is empty they are priced at output_per_1m.
+input_per_1m:
+output_per_1m:
+reasoning_per_1m:

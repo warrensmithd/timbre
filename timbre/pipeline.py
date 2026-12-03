@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 import re
+import time
 from dataclasses import dataclass
 
-from . import invariance
+from . import invariance, metrics
 from .llm import LLM
 from .mood import MoodRead, read_mood
 from .profiles import PolicySet
@@ -21,6 +22,7 @@ class Rendered:
     reply: str
     status: str  # passed | repaired | blocked
     attempts: list[dict]
+    metrics: dict | None = None  # per-reply call counts, provider-reported tokens and timings
 
     def as_dict(self) -> dict:
         return self.__dict__
@@ -48,15 +50,29 @@ def drift(text: str) -> str:
 
 
 def render_for_team(llm: LLM, policies: PolicySet, team: str, message: str, override: dict | None = None,
-                    mood: MoodRead | None = None, inject_drift: bool = False) -> Rendered:
+                    mood: MoodRead | None = None, inject_drift: bool = False, scenario: str | None = None) -> Rendered:
+    start = time.perf_counter()
+    meter = metrics.Meter()
+    with metrics.metering(meter), metrics.tags(team=team, scenario=scenario):
+        out = _render_for_team(llm, policies, team, message, override, mood, inject_drift)
+    out.metrics = {**meter.summary(), "total_ms": round((time.perf_counter() - start) * 1000, 1),
+                   "final_state": out.status, "calls_detail": [c.__dict__ for c in meter.calls]}
+    return out
+
+
+def _render_for_team(llm: LLM, policies: PolicySet, team: str, message: str, override: dict | None,
+                     mood: MoodRead | None, inject_drift: bool) -> Rendered:
     profile = policies.apply_override(team, override)
     attempts: list[dict] = []
     feedback = None
     for i in range(MAX_RETRIES + 1):
-        reply = render(llm, policies, profile, message, mood, feedback)
+        prefix = "" if i == 0 else "retry_"
+        with metrics.tags(stage=prefix + "render", attempt=i + 1):
+            reply = render(llm, policies, profile, message, mood, feedback)
         if inject_drift and i == 0:
             reply = drift(reply)
-        result = invariance.check(llm, message, reply)
+        with metrics.tags(stage=prefix + "judge", attempt=i + 1):
+            result = invariance.check(llm, message, reply)
         attempts.append({"reply": reply, "invariance": result.as_dict()})
         if result.passed:
             return Rendered(team, profile.label, profile.dials(), reply, "passed" if i == 0 else "repaired", attempts)
@@ -66,9 +82,11 @@ def render_for_team(llm: LLM, policies: PolicySet, team: str, message: str, over
 
 
 def render_all(llm: LLM, policies: PolicySet, message: str, teams: list[str] | None = None,
-               inject_drift_for: str | None = None) -> list[Rendered]:
+               inject_drift_for: str | None = None, scenario: str | None = None) -> list[Rendered]:
+    """Teams are rendered one after another, not in parallel."""
     teams = teams or list(policies.teams)
-    return [render_for_team(llm, policies, t, message, inject_drift=(t == inject_drift_for)) for t in teams]
+    return [render_for_team(llm, policies, t, message, inject_drift=(t == inject_drift_for), scenario=scenario)
+            for t in teams]
 
 
 ANSWER_SYSTEM = """You are a workplace assistant answering an employee's question.

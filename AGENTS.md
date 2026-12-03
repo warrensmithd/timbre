@@ -1,4 +1,4 @@
-# Notes for Claude
+# Notes for coding agents
 
 - Product rule above all: tone may change, facts may not. Any change to rendering must keep `tests/` green, especially the invariance tests.
 - Never persist, log or return mood readings outside the current request, except the demo display in `/v1/chat`.

@@ -5,6 +5,7 @@ Then open http://localhost:8000
 """
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 import yaml
@@ -26,6 +27,7 @@ class RenderIn(BaseModel):
     message: str
     teams: list[str] | None = None
     inject_drift_for: str | None = None
+    scenario: str | None = None  # label for metrics only
 
 
 class ChatIn(BaseModel):
@@ -53,11 +55,14 @@ def config():
 
 @app.post("/v1/render")
 def render(body: RenderIn):
+    start = time.perf_counter()
     try:
-        out = pipeline.render_all(llm, policies, body.message, body.teams, body.inject_drift_for)
+        out = pipeline.render_all(llm, policies, body.message, body.teams, body.inject_drift_for, body.scenario)
     except KeyError as e:
         raise HTTPException(400, str(e))
-    return {"provider": llm.name, "results": [r.as_dict() for r in out]}
+    wall_ms = round((time.perf_counter() - start) * 1000, 1)
+    return {"provider": llm.name, "results": [r.as_dict() for r in out],
+            "metrics": {"message_wall_ms": wall_ms, "teams": len(out), "teams_rendered": "sequential"}}
 
 
 @app.post("/v1/chat")
