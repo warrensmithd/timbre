@@ -149,3 +149,12 @@ def test_long_or_numeric_framing_is_treated_as_content():
 
 def test_unreadable_judge_output_fails():
     assert invariance.judge_check(FakeJudge("no json here"), MSG, MSG)
+
+
+def test_renderer_prompt_bans_added_praise_and_keeps_tone_on_retry():
+    from timbre.renderer import build_system
+    s = build_system(P, P.team("sales"), feedback="- 'Thanks' was added")
+    assert "Never thank, praise, reassure" in s
+    assert "Do not address or name the audience" in s
+    assert "Keep the same tone and dial settings" in s
+    assert "- encouragement: 5/5" in s  # dial line format the mock parses
