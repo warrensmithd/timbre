@@ -119,6 +119,51 @@ class InvarianceResult:
         }
 
 
+# Phrase families a rewrite must not introduce. A family is allowed in the reply only if the
+# original already uses that family, e.g. an original that thanks people may be rewritten to thank them.
+ADDED_TONE = {
+    "thanks": [r"\bthanks?\b", r"\bthank you\b", r"\bappreciate", r"\bgrateful\b"],
+    "praise": [
+        r"\byou'?ve got this\b", r"\bgreat (?:job|work)\b", r"\bwell done\b", r"\bnice work\b",
+        r"\bproud of\b", r"\bkudos\b", r"\byou(?:'re| are) the right (?:people|person|team)\b",
+        r"\byou know [\w ]{1,30} best\b", r"\bglad to have you\b",
+    ],
+    "reassurance": [
+        r"\bI know (?:we|you) (?:can|will)\b", r"\bin good hands\b",
+        r"\bwe(?:'ll| will) (?:get through|make it work|get there)\b",
+    ],
+    "offer": [
+        r"\bI(?:'m| am) (?:happy|glad) to (?:help|talk|chat|answer|walk|discuss|meet|go over)\b", r"\blet'?s talk\b",
+        r"\bfeel free to\b", r"\breach out to me\b", r"\bmy door is open\b",
+    ],
+    "promise": [
+        r"\b(?:we|I)(?:'ll| will) (?:share|send|update you|let you know|keep you (?:posted|updated))\b",
+        r"\bkeep (?:you|everyone) (?:posted|updated|in the loop)\b",
+    ],
+    "apology": [r"\bsorry\b", r"\bapologi[sz]e", r"\bapologies\b", r"\bregret\b"],
+}
+_ADDED_TONE_RX = {k: [re.compile(p, re.I) for p in ps] for k, ps in ADDED_TONE.items()}
+_SENTENCE = re.compile(r"[^.!?\n]+[.!?]*")
+
+
+def added_tone_check(original: str, rewrite: str) -> list[Violation]:
+    """Flag thanks, praise, reassurance, offers, promises and apologies that only the rewrite contains.
+
+    Each violation quotes the sentence that carries the phrase, so the reason is visible.
+    """
+    v: list[Violation] = []
+    for family, rxs in _ADDED_TONE_RX.items():
+        if any(rx.search(original) for rx in rxs):
+            continue
+        for s in _SENTENCE.findall(rewrite):
+            hit = next((m for rx in rxs if (m := rx.search(s))), None)
+            if hit:
+                v.append(Violation(
+                    family, f"Adds {family} the original does not contain: '{hit.group(0)}' in \"{s.strip()}\"",
+                    "deterministic"))
+    return v
+
+
 def deterministic_check(original: str, rewrite: str) -> InvarianceResult:
     a, b = extract_facts(original), extract_facts(rewrite)
     ak = {f.key(): f for f in a}
@@ -130,6 +175,7 @@ def deterministic_check(original: str, rewrite: str) -> InvarianceResult:
     for k, f in bk.items():
         if k not in ak:
             v.append(Violation(f.kind, f"'{f.text}' appears in the reply but not in the original", "deterministic"))
+    v.extend(added_tone_check(original, rewrite))
     return InvarianceResult(passed=not v, violations=v, facts_checked=len(ak))
 
 

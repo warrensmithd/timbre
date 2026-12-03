@@ -78,3 +78,27 @@ def test_chat_turn_with_mock():
     d = pipeline.chat(LLM, P, "engineering", "I'm confused, what do you mean by the review?")
     assert d["mood"]["state"] == "confused"
     assert d["result"]["status"] in {"passed", "repaired"}
+
+
+def test_added_thanks_and_praise_are_caught_with_the_sentence():
+    bad = MSG + " You know these accounts best. Thanks for jumping on it."
+    r = invariance.deterministic_check(MSG, bad)
+    assert not r.passed
+    kinds = {v.kind for v in r.violations}
+    assert {"thanks", "praise"} <= kinds
+    assert any('"Thanks for jumping on it."' in v.detail for v in r.violations)
+
+
+def test_added_promise_and_offer_are_caught():
+    for extra in (" We'll share the confirmed date soon.", " I'm happy to talk it through."):
+        assert not invariance.deterministic_check(MSG, MSG + extra).passed
+
+
+def test_tone_family_already_in_original_is_allowed():
+    orig = MSG + " Thanks, everyone."
+    assert invariance.deterministic_check(orig, MSG + " Thank you all.").passed
+
+
+def test_glad_to_report_is_not_an_offer():
+    orig = "No layoffs are planned."
+    assert invariance.deterministic_check(orig, "I'm glad to say that no layoffs are planned.").passed
